@@ -8,9 +8,11 @@
 
 ## Christmas Eve
 
-003: On December 24, the user shall be able to set independent, same-day, one-time start times for the tree lights and music and see the time remaining for each scheduled start.
+003: On any day, the user shall be able to schedule one start for a future time on the Raspberry Pi's current local date and see the remaining time.
 
-004: The Raspberry Pi shall run the saved starts without an open browser. Manual controls shall remain available before and after the starts.
+004: The Raspberry Pi shall run the scheduled start without an open browser. Manual controls shall remain available.
+
+010: The scheduled sequence shall start music first and command the tree lights on two seconds after playback starts. If music does not start, the sequence shall not send the lights-on command.
 
 ## Manual controls
 
@@ -25,3 +27,11 @@
 007: The user shall be able to install a daily schedule on the Shelly plug for lights on at 06:00 and 15:30 and off at 08:00 and 22:00, in the plug's local time. The plug shall execute this schedule independently of the dashboard.
 
 008: The user shall be able to see the schedule status and remove the schedule installed by this app without removing unrelated Shelly schedules.
+
+## Power
+
+011: The dashboard shall let the user confirm and request a clean shutdown of the Raspberry Pi without changing the Shelly relay or its schedules.
+
+012: The app shall accept shutdown only as an explicitly confirmed same-origin dashboard request and shall execute only a fixed system power-off command.
+
+013: The dashboard shall report whether the shutdown request was accepted, rejected or unconfirmed. Loss of the connection shall not be presented as proof that it is safe to unplug.

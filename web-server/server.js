@@ -4,14 +4,15 @@ const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
 const http = require('node:http')
+const { execFile } = require('node:child_process')
+const { setTimeout: delay } = require('node:timers/promises')
 const { createRpc } = require('./lib/shelly')
 const { createMusic } = require('./lib/music')
 
 const {
   outputId,
-  targets,
   clock,
-  parseStarts,
+  parseStart,
   dueStatus,
   serial,
   createSchedule,
@@ -47,6 +48,8 @@ if (require.main === module) {
 module.exports = { main, createEve }
 
 async function main(config = runtimeOptions()) {
+  let poweroffRequested = false
+  let poweroffInFlight
   const published = Object.fromEntries(
     Object.entries(assets).map(([url, [name, type]]) => [
       url,
@@ -85,22 +88,23 @@ async function main(config = runtimeOptions()) {
     persistVolume: (volume) => store.change({ volume }),
   })
 
-  const eve = createEve(store, {
-    lights: () => setLights(true),
-    music: () => music.action('play'),
-  })
+  const shutdown = new AbortController()
+
+  const eve = createEve(
+    store,
+    {
+      lights: () => setLights(true),
+      music: () => music.startForSequence(),
+    },
+    Date.now,
+    (ms) => delay(ms, undefined, { signal: shutdown.signal }),
+  )
 
   function snapshot() {
     const now = Date.now()
-
-    const starts = Object.fromEntries(
-      targets.map((key) => {
-        const entry = store.current().eve[key]
-        return [key, entry && now - entry.at < 36 * 3600_000 ? entry : null]
-      }),
-    )
-
-    return { now, clock: clock(now), eve: starts, music: music.status() }
+    const entry = store.current().start
+    const eve = entry && now - entry.at < 36 * 3600_000 ? entry : null
+    return { now, clock: clock(now), eve, music: music.status() }
   }
 
   async function readDevice() {
@@ -160,16 +164,32 @@ async function main(config = runtimeOptions()) {
 
         if (
           req.method !== 'POST' ||
-          !['/api/eve', '/api/lights', '/api/music', '/api/schedule'].includes(
-            url,
-          )
+          !['/api/eve', '/api/lights', '/api/music', '/api/schedule', '/api/shutdown'].includes(url)
         ) {
           return respond(res, 404, { error: 'Nenalezeno.' })
         }
 
-        if (!mutationIsLocal(req))
+        if (!mutationIsLocal(req) || (url === '/api/shutdown' && !req.headers.origin))
           throw httpError('Požadavek není ze stejné stránky.', 403)
         const input = await readBody(req)
+
+        if (url === '/api/shutdown') {
+          if (input.confirm !== true || Object.keys(input).length !== 1)
+            throw httpError('Vypnutí je nutné potvrdit.', 400)
+          if (!poweroffRequested) {
+            poweroffInFlight ??= requestPoweroff().then(() => {
+              poweroffRequested = true
+            }).catch(error => {
+              console.error('Pi poweroff:', error.message)
+              if (error.killed) throw httpError('Pi nepotvrdilo výsledek vypnutí. Ověřte jeho stav před odpojením.', 504)
+              throw httpError('Vypnutí bylo odmítnuto. Zkontrolujte oprávnění služby.', 503)
+            }).finally(() => { poweroffInFlight = undefined })
+            await poweroffInFlight
+          }
+          return respond(res, 202, { accepted: true })
+        }
+
+        if (poweroffRequested || poweroffInFlight) throw httpError('Raspberry Pi se vypíná.', 503)
 
         if (url === '/api/lights') {
           if (typeof input.on !== 'boolean')
@@ -200,7 +220,7 @@ async function main(config = runtimeOptions()) {
           )
         }
 
-        await eve.set(input)
+        await eve.set(input.time)
         return respond(res, 200, snapshot())
       } catch (error) {
         if (!res.destroyed)
@@ -223,7 +243,7 @@ async function main(config = runtimeOptions()) {
   let ticking = false
 
   const tick = () => {
-    if (ticking) return
+    if (ticking || poweroffRequested || poweroffInFlight) return
 
     ticking = true
 
@@ -242,10 +262,21 @@ async function main(config = runtimeOptions()) {
     server,
     stop: async () => {
       clearInterval(interval)
+      shutdown.abort()
       await music.close()
       await new Promise((resolve) => server.close(resolve))
     },
   }
+}
+
+function requestPoweroff() {
+  const systemctl = '/usr/bin/systemctl'
+  const args = ['--no-block', 'poweroff']
+  const direct = process.getuid?.() === 0
+  return new Promise((resolve, reject) => {
+    execFile(direct ? systemctl : '/usr/bin/sudo', direct ? args : ['-n', systemctl, ...args],
+      { timeout: 5000 }, error => error ? reject(error) : resolve())
+  })
 }
 
 async function readBody(req) {
@@ -279,13 +310,12 @@ function setupStore(folder) {
   const file = path.join(folder, 'state.json')
 
   let state = jsonFile(file, {
-    eve: { lights: null, music: null },
+    start: null,
     schedules: {},
     volume: 45,
   })
 
   if (
-    !state?.eve ||
     !state?.schedules ||
     !Number.isInteger(state.volume) ||
     state.volume < 0 ||
@@ -309,79 +339,73 @@ function setupStore(folder) {
   }
 }
 
-function createEve(store, trigger, now = Date.now) {
+function createEve(store, trigger, now = Date.now, wait = delay) {
   const lock = serial()
+  const entry = store.current().start
+
+  if (entry?.status === 'starting' || entry?.status === 'lighting') {
+    store.change({
+      start: {
+        ...entry,
+        status: 'failed',
+        error: 'Start nebyl dokončen před vypnutím Pi.',
+      },
+    })
+  }
 
   const tick = () =>
     lock(async () => {
-      const at = now()
-      const due = []
-      const eve = { ...store.current().eve }
+      const start = store.current().start
+      const decision = dueStatus(start, now())
+      if (!decision) return
 
-      for (const key of targets) {
-        const entry = eve[key]
-        const decision = dueStatus(entry, at)
-        if (decision === 'missed') eve[key] = { ...entry, status: 'missed' }
-
-        if (decision === 'run') {
-          eve[key] = { ...entry, status: 'starting' }
-          due.push(key)
-        }
+      if (decision === 'missed') {
+        store.change({ start: { ...start, status: 'missed' } })
+        return
       }
 
-      if (!targets.some((key) => eve[key] !== store.current().eve[key])) return
+      // Persist that the sequence was claimed before any hardware action; never replay on reboot.
+      store.change({ start: { ...start, status: 'starting' } })
+      let failure = 'Hudba se nespustila. Povel k rozsvícení nebyl odeslán.'
 
-      store.change({ eve })
+      try {
+        await trigger.music()
+        // Start the wait immediately after confirmation, not after writing the status to disk.
+        const waiting = wait(2000)
+        failure = 'Hudba se spustila, ale rozsvícení nebylo potvrzeno.'
 
-      // Record the start before dispatch; do not replay a potentially completed action after a crash.
-      await Promise.all(
-        due.map(async (key) => {
-          let result
+        await Promise.all([
+          waiting,
+          Promise.resolve().then(() => {
+            store.change({ start: { ...start, status: 'lighting' } })
+          }),
+        ])
 
-          try {
-            await trigger[key]()
-            result = { status: 'done' }
-          } catch (error) {
-            result = { status: 'failed', error: error.message }
-          }
+        await trigger.lights()
+      } catch (error) {
+        store.change({
+          start: {
+            ...start,
+            status: 'failed',
+            error: `${failure} ${error.message}`,
+          },
+        })
 
-          const current = store.current().eve
+        return
+      }
 
-          store.change({
-            eve: { ...current, [key]: { ...current[key], ...result } },
-          })
-        }),
-      )
+      store.change({ start: { ...start, status: 'done' } })
     })
-
-  const setup = { ...store.current().eve }
-
-  for (const key of targets) {
-    if (setup[key]?.status === 'starting')
-      setup[key] = {
-        ...setup[key],
-        status: 'failed',
-        error: 'Start nebyl potvrzen před vypnutím Pi.',
-      }
-  }
-
-  if (targets.some((key) => setup[key] !== store.current().eve[key]))
-    store.change({ eve: setup })
 
   return {
     tick,
-    set: (values) =>
+    set: (time) =>
       lock(() => {
-        const parsed = parseStarts(values, now())
-        // Preserve completed history when saving or clearing pending starts.
-        const current = store.current().eve
+        const parsed = parseStart(time, now())
 
-        for (const key of targets) {
-          if (parsed[key] === null && current[key]?.status !== 'pending')
-            parsed[key] = current[key] ?? null
+        if (parsed !== null || store.current().start?.status === 'pending') {
+          store.change({ start: parsed })
         }
-
-        store.change({ eve: parsed })
       }),
   }
 }

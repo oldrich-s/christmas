@@ -17,33 +17,32 @@
   </header>
   <main>
     <section id="eve" class="card hero" aria-labelledby="eve-title">
-      <p class="eyebrow">24. PROSINCE</p>
+      <p class="eyebrow" id="eve-date">JEDNORÁZOVÝ START</p>
       <h2 id="eve-title">Štědrý večer</h2>
       <p id="eve-note" class="muted">Načítám čas Raspberry Pi…</p>
       <form id="eve-form">
         <fieldset id="eve-fields" disabled>
-          <legend class="sr-only">Časy spuštění</legend>
+          <legend class="sr-only">Jednorázový start</legend>
           <div class="tiles">
             <div class="tile">
-              <label for="lights-time">Rozsvítit stromek</label>
-              <input type="time" id="lights-time" step="60">
-              <p id="lights-eve" class="timer">Bez plánu</p>
+              <label for="start-time">Dnešní čas startu</label>
+              <input type="time" id="start-time" step="60" required>
             </div>
             <div class="tile">
-              <label for="music-time">Spustit hudbu</label>
-              <input type="time" id="music-time" step="60">
-              <p id="music-eve" class="timer">Bez plánu</p>
+              <strong>Odpočet</strong>
+              <p id="start-countdown" class="timer">Bez plánu</p>
             </div>
           </div>
-          <div class="presets" aria-label="Nastavit oba časy">
-            <span class="muted">Obojí za:</span>
+          <div class="presets" aria-label="Rychlé nastavení času startu">
+            <span class="muted">Za:</span>
+            <button type="button" data-minutes="1">1 min</button>
             <button type="button" data-minutes="5">5 min</button>
             <button type="button" data-minutes="15">15 min</button>
             <button type="button" data-minutes="30">30 min</button>
           </div>
           <div class="actions">
-            <button class="primary" type="submit">Uložit časy</button>
-            <button id="clear-eve" type="button">Zrušit čekající starty</button>
+            <button class="primary" type="submit">Uložit čas</button>
+            <button id="clear-eve" type="button">Zrušit start</button>
           </div>
         </fieldset>
       </form>
@@ -89,6 +88,14 @@
         <button id="daily-disable" type="button" disabled>Odebrat plán</button>
       </div>
       <p id="daily-feedback" class="feedback" role="status"></p>
+    </section>
+    <section class="card" aria-labelledby="power-title">
+      <h2 id="power-title">Napájení Raspberry Pi</h2>
+      <p class="muted">Raspberry Pi vypněte před odpojením napájení. Světla ani plán v zásuvce Shelly se nezmění.</p>
+      <div class="presets">
+        <button id="shutdown-pi" type="button" disabled>Vypnout Raspberry Pi</button>
+      </div>
+      <p id="shutdown-feedback" class="feedback" role="status"></p>
     </section>
   </main>
   <footer>Hudba hraje z Raspberry Pi. Telefon slouží jako ovladač.</footer>
