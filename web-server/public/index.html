@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#102722">
+  <title>Vánoce · Světla a hudba</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="mast">
+    <div class="star" aria-hidden="true">✦</div>
+    <div><p class="eyebrow">DOMÁCÍ OVLÁDÁNÍ</p><h1>Vánoce</h1></div>
+    <p id="connection" role="status" class="tag">Připojuji…</p>
+  </header>
+  <main>
+    <section id="eve" class="card hero" aria-labelledby="eve-title">
+      <p class="eyebrow">24. PROSINCE</p>
+      <h2 id="eve-title">Štědrý večer</h2>
+      <p id="eve-note" class="muted">Načítám čas Raspberry Pi…</p>
+      <form id="eve-form">
+        <fieldset id="eve-fields" disabled>
+          <legend class="sr-only">Časy spuštění</legend>
+          <div class="tiles">
+            <div class="tile">
+              <label for="lights-time">Rozsvítit stromek</label>
+              <input type="time" id="lights-time" step="60">
+              <p id="lights-eve" class="timer">Bez plánu</p>
+            </div>
+            <div class="tile">
+              <label for="music-time">Spustit hudbu</label>
+              <input type="time" id="music-time" step="60">
+              <p id="music-eve" class="timer">Bez plánu</p>
+            </div>
+          </div>
+          <div class="presets" aria-label="Nastavit oba časy">
+            <span class="muted">Obojí za:</span>
+            <button type="button" data-minutes="5">5 min</button>
+            <button type="button" data-minutes="15">15 min</button>
+            <button type="button" data-minutes="30">30 min</button>
+          </div>
+          <div class="actions">
+            <button class="primary" type="submit">Uložit časy</button>
+            <button id="clear-eve" type="button">Zrušit čekající starty</button>
+          </div>
+        </fieldset>
+      </form>
+      <p id="eve-feedback" class="feedback" role="status"></p>
+    </section>
+    <section class="card" aria-labelledby="manual-title">
+      <p class="eyebrow">OVLÁDÁNÍ HNED</p>
+      <h2 id="manual-title">Světla a hudba</h2>
+      <div class="line"><h3>Stromek</h3><span id="light-state" class="tag">Zjišťuji stav…</span></div>
+      <div class="actions">
+        <button type="button" data-light="on" disabled>Rozsvítit</button>
+        <button type="button" data-light="off" disabled>Zhasnout</button>
+      </div>
+      <p id="lights-feedback" class="feedback" role="status"></p>
+      <hr>
+      <div class="line"><h3>Hudba</h3><span id="music-state" class="tag">Zjišťuji stav…</span></div>
+      <p id="track" class="track">Načítám seznam skladeb…</p>
+      <div class="actions">
+        <button type="button" class="primary" id="play-pause" disabled>Přehrát</button>
+        <button type="button" data-music="first" disabled>První skladba</button>
+      </div>
+      <div class="actions track-nav">
+        <button type="button" data-music="previous" disabled>← Předchozí</button>
+        <button type="button" data-music="next" disabled>Další →</button>
+      </div>
+      <div class="volume">
+        <label for="volume">Hlasitost</label><output for="volume" id="volume-value">—</output>
+        <input type="range" id="volume" min="0" max="100" value="45" disabled>
+      </div>
+      <p id="music-feedback" class="feedback" role="status"></p>
+    </section>
+    <section class="card" aria-labelledby="daily-title">
+      <p class="eyebrow">PLÁN V ZÁSUVCE SHELLY</p>
+      <div class="line"><h2 id="daily-title">Po Štědrém večeru</h2><span id="daily-state" class="tag">Zjišťuji stav…</span></div>
+      <p class="muted">Rozsvěcí stromek každý den, i když je Raspberry Pi vypnuté.</p>
+      <div class="tiles schedule">
+        <div class="tile"><span>Ráno</span><strong>06:00–08:00</strong></div>
+        <div class="tile"><span>Odpoledne</span><strong>15:30–22:00</strong></div>
+      </div>
+      <p id="other-schedules" class="muted" hidden></p>
+      <div class="actions">
+        <button id="daily-enable" type="button" class="primary" disabled>Zapnout denní plán</button>
+        <button id="daily-disable" type="button" disabled>Odebrat plán</button>
+      </div>
+      <p id="daily-feedback" class="feedback" role="status"></p>
+    </section>
+  </main>
+  <footer>Hudba hraje z Raspberry Pi. Telefon slouží jako ovladač.</footer>
+</body>
+</html>
