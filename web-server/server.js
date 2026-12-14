@@ -461,7 +461,9 @@ function runtimeOptions() {
     port,
     bind: process.env.HOST ?? '0.0.0.0',
     audioDevice: process.env.AUDIO_DEVICE,
-    audioDir: path.resolve(process.env.AUDIO_DIR ?? '/home/vanoce/hudba'),
+    audioDir: process.env.AUDIO_DIR
+      ? path.resolve(process.env.AUDIO_DIR)
+      : path.resolve(__dirname, '..', 'hudba'),
     stateDir: path.resolve(
       process.env.VANOCE_STATE_DIR ?? path.join(__dirname, 'data'),
     ),

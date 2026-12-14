@@ -4,7 +4,7 @@ A Czech-language dashboard for an iPhone on the same trusted Wi-Fi as the Pi and
 
 ## Deploy on the Pi
 
-1. Back up the existing Pi `server.js` before replacing it. Copy this project into `/home/vanoce/vanoce/web-server`, keeping the `lib/`, `public/` and `test/` directories intact. Copy the existing `hudba` directory separately so the tracks are directly inside `/home/vanoce/hudba`.
+1. Back up the existing Pi `server.js` before replacing it. Copy this project into `/home/vanoce/vanoce/web-server`, keeping the `lib/`, `public/` and `test/` directories intact. Keep the tracks directly in `/home/vanoce/vanoce/hudba`, next to `web-server`. The app finds `hudba` relative to `server.js`, regardless of the service's working directory. No music path setting is needed for this layout.
 2. In SSH, check `node --version` (18 or later, preferably a currently supported LTS), `timedatectl` (correct local timezone and synchronized time), and `command -v mpv`. Install `mpv` with `sudo apt install mpv` if missing. Verify playback under the same user and audio environment as the boot service.
 3. In `/home/vanoce/vanoce/web-server`, run `npm install` and `npm test`. The app uses `http://shellyplugsg3-5432045d0374.local` without authentication; no config file is needed. If the app reports the plug is unreachable, check that the Pi itself can resolve and reach it with `curl -fsS --max-time 5 http://shellyplugsg3-5432045d0374.local/rpc/Shelly.GetDeviceInfo`.
 
