@@ -1,8 +1,0 @@
-{
-  "shellyUrl": "http://REPLACE-WITH-SHELLY-ADDRESS",
-  "shellyPassword": "",
-  "port": 80,
-  "audioDir": "/home/vanoce/hudba",
-  "audioDevice": "",
-  "allowedHosts": []
-}

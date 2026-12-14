@@ -16,6 +16,8 @@
 
 005: The user shall be able to switch the tree lights on and off through the Shelly plug over the local network.
 
+009: The app shall contact the Shelly plug at its built-in mDNS URL, `http://shellyplugsg3-5432045d0374.local`, without a password or a deployment configuration file.
+
 006: The Raspberry Pi shall play the local playlist from `/home/vanoce/hudba`. The dashboard shall provide play, pause, next track, previous track, first track and volume controls.
 
 ## After-Eve lights schedule
