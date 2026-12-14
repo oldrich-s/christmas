@@ -210,7 +210,13 @@ button:active:not(:disabled) {
   outline: 2px solid #fff;
   outline-offset: 3px;
 }
-input[type='time'] {
+.duration-inputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 6px;
+}
+.duration-inputs input {
   width: 100%;
   max-width: 100%;
   min-width: 0;
@@ -222,14 +228,11 @@ input[type='time'] {
   border-radius: 8px;
   font-size: 1rem;
 }
-input[type='time']::-webkit-date-and-time-value {
-  margin: 0;
-  min-width: 0;
-  text-align: center;
+.duration-inputs input::-webkit-inner-spin-button {
+  appearance: none;
 }
-input[type='time']::-webkit-calendar-picker-indicator {
-  margin: 0;
-  padding: 0;
+.duration-inputs input {
+  appearance: textfield;
 }
 hr {
   border: 0;

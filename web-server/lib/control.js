@@ -172,31 +172,27 @@ function clock(at) {
 function dueStatus(entry, now) {
   if (!entry || entry.status !== 'pending' || entry.at > now) return null
 
-  const start = new Date(entry.at),
-    today = new Date(now)
-
-  const sameDay =
-    start.getFullYear() === today.getFullYear() &&
-    start.getMonth() === today.getMonth() &&
-    start.getDate() === today.getDate()
-  return sameDay && now - entry.at <= 60_000 ? 'run' : 'missed'
+  return sameLocalDay(entry.at, now) && now - entry.at <= 60_000
+    ? 'run'
+    : 'missed'
 }
 
-function parseStart(value, now) {
-  if (value === null) return null
+function parseStart(delayMinutes, now) {
+  if (delayMinutes === null) return null
 
-  if (typeof value !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) {
-    throw new Error('Zadejte čas ve formátu HH:MM.')
+  if (
+    !Number.isInteger(delayMinutes) ||
+    delayMinutes < 1 ||
+    delayMinutes > 1439
+  ) {
+    throw new Error('Zadejte odklad od 1 minuty do 23 hodin a 59 minut.')
   }
 
-  const [h, m] = value.split(':').map(Number)
-  const at = new Date(now)
-  at.setHours(h, m, 0, 0)
+  const at = now + delayMinutes * 60_000
 
-  if (at.getHours() !== h || at.getMinutes() !== m)
-    throw new Error('Tento čas dnes podle hodin Pi neexistuje.')
-  if (+at <= now) throw new Error('Vyberte dnešní čas, který ještě nenastal.')
-  return { at: +at, time: value, status: 'pending' }
+  if (!sameLocalDay(at, now))
+    throw new Error('Odklad musí skončit ještě dnes podle času na Pi.')
+  return { at, delayMinutes, status: 'pending' }
 }
 
 function sameCron(value, expected) {
@@ -204,6 +200,17 @@ function sameCron(value, expected) {
   if (fields.length === 5) fields.unshift('0')
   if (fields.length === 7 && fields[6] === '*') fields.pop()
   return fields.join(' ') === expected
+}
+
+function sameLocalDay(a, b) {
+  const start = new Date(a),
+    today = new Date(b)
+
+  return (
+    start.getFullYear() === today.getFullYear() &&
+    start.getMonth() === today.getMonth() &&
+    start.getDate() === today.getDate()
+  )
 }
 
 function serial() {

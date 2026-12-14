@@ -8,11 +8,17 @@
 
 ## Christmas Eve
 
-003: On any day, the user shall be able to schedule one start for a future time on the Raspberry Pi's current local date and see the remaining time.
+003: On any day, the user shall be able to schedule one start later on the Raspberry Pi's current local date by saving a delay in hours and minutes. The dashboard shall show the remaining time.
+
+016: Quick buttons shall fill in the indicated delay without scheduling a start.
+
+017: The dashboard shall submit a duration. The Raspberry Pi shall start measuring that duration when it accepts the save and persist the corresponding absolute deadline using its own clock.
 
 004: The Raspberry Pi shall run the scheduled start without an open browser. Manual controls shall remain available.
 
 010: The scheduled sequence shall start music first and command the tree lights on two seconds after playback starts. If music does not start, the sequence shall not send the lights-on command.
+
+014: If scheduled playback fails to start or cannot be confirmed, the app shall clean up the failed player, wait briefly and retry once. The two-second lights delay shall begin only after playback is confirmed.
 
 ## Manual controls
 
@@ -21,6 +27,8 @@
 009: The app shall contact the Shelly plug at its built-in mDNS URL, `http://shellyplugsg3-5432045d0374.local`, without a password or a deployment configuration file.
 
 006: By default, the Raspberry Pi shall play the local playlist from the `hudba` folder next to `web-server` (`/home/vanoce/vanoce/hudba` on the Pi). The dashboard shall provide play, pause, next track, previous track, first track and volume controls.
+
+015: The app shall record music startup failures in the service log with the failure stage, available mpv diagnostics and the outcome of any retry.
 
 ## After-Eve lights schedule
 

@@ -25,15 +25,25 @@
           <legend class="sr-only">Jednorázový start</legend>
           <div class="tiles">
             <div class="tile">
-              <label for="start-time">Dnešní čas startu</label>
-              <input type="time" id="start-time" step="60" required>
+              <strong>Spustit za</strong>
+              <div class="duration-inputs">
+                <div>
+                  <label for="delay-hours">Hodiny</label>
+                  <input type="number" inputmode="numeric" id="delay-hours" min="0" max="23" step="1" placeholder="0">
+                </div>
+                <div>
+                  <label for="delay-minutes">Minuty</label>
+                  <input type="number" inputmode="numeric" id="delay-minutes" min="0" max="59" step="1" placeholder="0">
+                </div>
+              </div>
             </div>
             <div class="tile">
               <strong>Odpočet</strong>
               <p id="start-countdown" class="timer">Bez plánu</p>
+              <p id="start-estimate" class="timer" hidden></p>
             </div>
           </div>
-          <div class="presets" aria-label="Rychlé nastavení času startu">
+          <div class="presets" aria-label="Rychlé nastavení odkladu">
             <span class="muted">Za:</span>
             <button type="button" data-minutes="1">1 min</button>
             <button type="button" data-minutes="5">5 min</button>
@@ -41,7 +51,7 @@
             <button type="button" data-minutes="30">30 min</button>
           </div>
           <div class="actions">
-            <button class="primary" type="submit">Uložit čas</button>
+            <button class="primary" type="submit">Uložit odklad</button>
             <button id="clear-eve" type="button">Zrušit start</button>
           </div>
         </fieldset>

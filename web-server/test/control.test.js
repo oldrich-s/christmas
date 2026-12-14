@@ -18,18 +18,80 @@ const day = (h, m = 0, d = 14) => +new Date(2026, 11, d, h, m)
 
 test('one-time starts are accepted on an ordinary day and Christmas Eve, for later today only', () => {
   assert.equal(clock(day(12)).isEve, false)
-  assert.throws(() => parseStart('12:00', day(12)), /ještě nenastal/)
-  assert.throws(() => parseStart('25:00', day(12)), /HH:MM/)
-  assert.throws(() => parseStart(undefined, day(12)), /HH:MM/)
+
+  for (const invalid of [0, -1, 1.5, 1440, '15', '15:30', undefined]) {
+    assert.throws(() => parseStart(invalid, day(12)), /odklad/)
+  }
+
   assert.equal(parseStart(null, day(12)), null)
-  assert.equal(parseStart('15:30', day(12, 0, 24)).at, day(15, 30, 24))
-  const entry = parseStart('15:30', day(12))
+  assert.equal(parseStart(210, day(12, 0, 24)).at, day(15, 30, 24))
+  const entry = parseStart(210, day(12))
   assert.equal(entry.at, day(15, 30))
   assert.equal(dueStatus(entry, day(15)), null)
   assert.equal(dueStatus(entry, day(15, 30)), 'run')
   assert.equal(dueStatus(entry, day(15, 32)), 'missed')
-  const lastMinute = parseStart('23:59', day(12))
+  const lastMinute = parseStart(1, day(23, 58) + 50_000)
+  assert.equal(lastMinute.at, day(23, 59) + 50_000)
+  assert.throws(() => parseStart(2, day(23, 58) + 50_000), /ještě dnes/)
   assert.equal(dueStatus(lastMinute, day(0, 0, 15)), 'missed')
+})
+
+test('a full relative minute starts at save, survives live clock steps, and is stored as an absolute deadline', async () => {
+  const savedAt = day(12, 32) + 50_000
+
+  let wall = savedAt,
+    elapsed = 100,
+    starts = 0
+  const store = stateStore({ start: null })
+
+  const trigger = {
+    music: () => {
+      starts++
+    },
+    lights: () => {},
+  }
+
+  const eve = createEve(
+    store,
+    trigger,
+    () => wall,
+    async () => {},
+    () => elapsed,
+  )
+
+  await eve.set(1)
+  assert.equal(store.current().start.at, day(12, 33) + 50_000)
+  assert.equal(eve.remainingMs(), 60_000)
+  wall += 5 * 60_000
+  elapsed += 10_000
+  await eve.tick()
+  assert.equal(eve.remainingMs(), 50_000)
+  assert.equal(starts, 0)
+  wall = savedAt - 120_000
+  elapsed += 49_999
+  await eve.tick()
+  assert.equal(starts, 0)
+  elapsed++
+  await eve.tick()
+  assert.equal(starts, 1)
+
+  wall = savedAt
+  await eve.set(17)
+
+  const restarted = createEve(
+    store,
+    trigger,
+    () => wall,
+    async () => {},
+  )
+
+  wall += 16 * 60_000
+  assert.equal(restarted.remainingMs(), 60_000)
+  await restarted.tick()
+  assert.equal(starts, 1)
+  wall += 60_000
+  await restarted.tick()
+  assert.equal(starts, 2)
 })
 
 test('confirmed music comes first, then a 2000 ms wait, then lights; the sequence runs once', async () => {
@@ -66,8 +128,15 @@ test('confirmed music comes first, then a 2000 ms wait, then lights; the sequenc
       notifyDelay()
     })
 
-  const eve = createEve(store, trigger, () => now, wait)
-  await eve.set('15:30')
+  const eve = createEve(
+    store,
+    trigger,
+    () => now,
+    wait,
+    () => now,
+  )
+
+  await eve.set(30)
   await eve.tick()
   assert.deepEqual(calls, [])
   now = day(15, 30)
@@ -89,7 +158,7 @@ test('cancelled, legacy, interrupted and failed music starts do not turn on the 
   let now = day(15)
 
   const store = stateStore({
-    eve: { music: parseStart('15:01', now) },
+    eve: { music: parseStart(1, now) },
     schedules: { device: { morningOn: 1 } },
     volume: 64,
   })
@@ -108,13 +177,20 @@ test('cancelled, legacy, interrupted and failed music starts do not turn on the 
     calls.push('wait')
   }
 
-  const eve = createEve(store, trigger, () => now, wait)
-  await eve.set('15:01')
+  const eve = createEve(
+    store,
+    trigger,
+    () => now,
+    wait,
+    () => now,
+  )
+
+  await eve.set(1)
   await eve.set(null)
   now = day(15, 1)
   await eve.tick()
   assert.deepEqual(calls, [])
-  await eve.set('15:02')
+  await eve.set(1)
   now = day(15, 2)
   await eve.tick()
   assert.deepEqual(calls, ['music'])

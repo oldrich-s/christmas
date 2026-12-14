@@ -1,0 +1,9 @@
+// Authorize logind power-off for the vanoce account, including when
+// another user has an open session. Do not authorize overriding inhibitors.
+polkit.addRule(function (action, subject) {
+    if (subject.user === 'vanoce' &&
+        (action.id === 'org.freedesktop.login1.power-off' ||
+         action.id === 'org.freedesktop.login1.power-off-multiple-sessions')) {
+        return polkit.Result.YES;
+    }
+});

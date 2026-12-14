@@ -2,7 +2,15 @@
 
 const el = (id) => document.getElementById(id)
 const many = (selector) => [...document.querySelectorAll(selector)]
-const startTime = el('start-time')
+const hoursInput = el('delay-hours')
+const minutesInput = el('delay-minutes')
+
+const localStartFormat = new Intl.DateTimeFormat('cs-CZ', {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+})
+
 const lightButtons = many('[data-light]')
 const musicButtons = [el('play-pause'), ...many('[data-music]')]
 
@@ -21,8 +29,7 @@ let local,
   running = false,
   reading = false
 
-let serverBase = 0,
-  uiBase = 0,
+let uiBase = 0,
   revision = 0
 
 el('eve-form').addEventListener('input', () => {
@@ -31,25 +38,35 @@ el('eve-form').addEventListener('input', () => {
 
 el('eve-form').addEventListener('submit', (event) => {
   event.preventDefault()
-  if (startTime.value) void saveEve(startTime.value)
+
+  const hours = Number(hoursInput.value),
+    minutes = Number(minutesInput.value)
+
+  if (
+    !Number.isInteger(hours) ||
+    hours < 0 ||
+    hours > 23 ||
+    !Number.isInteger(minutes) ||
+    minutes < 0 ||
+    minutes > 59 ||
+    hours + minutes === 0
+  )
+    return message(
+      'eve-feedback',
+      'Zadejte alespoň jednu minutu (minuty 0–59).',
+      true,
+    )
+
+  void saveEve(hours * 60 + minutes)
 })
 
 el('clear-eve').addEventListener('click', () => void saveEve(null))
 
 for (const button of many('[data-minutes]'))
   button.addEventListener('click', () => {
-    const [h, m] = local.clock.localTime.split(':').map(Number)
-    const minute = h * 60 + m + Number(button.dataset.minutes)
-
-    if (minute >= 1440)
-      return message('eve-feedback', 'Rychlý čas by byl až po půlnoci.', true)
-
-    const text = [Math.floor(minute / 60), minute % 60]
-      .map((n) => String(n).padStart(2, '0'))
-      .join(':')
-    startTime.value = text
+    fillDelay(Number(button.dataset.minutes))
     dirty = true
-    message('eve-feedback', 'Čas je vyplněný. Potvrďte tlačítkem Uložit čas.')
+    message('eve-feedback', 'Odklad je vyplněný. Odpočet začne až po uložení.')
   })
 
 for (const button of lightButtons)
@@ -112,33 +129,6 @@ setInterval(pollDevice, 9000)
 void poll()
 void pollDevice()
 
-async function shutDownPi() {
-  if (running || !connected || powerState !== 'ready') return
-  if (!window.confirm('Vypnout Raspberry Pi? Hudba se zastaví, ale světla a plán v zásuvce Shelly se nezmění.')) return
-
-  powerState = 'sending'
-  revision++
-  message('shutdown-feedback', 'Odesílám požadavek. Zatím neodpojujte napájení.')
-  render()
-  try {
-    const reply = await request('/api/shutdown', { confirm: true })
-    if (reply.accepted !== true) throw new Error('Shutdown not acknowledged')
-    powerState = 'accepted'
-    message('shutdown-feedback', 'Požadavek přijat. Počkejte, až Pi dokončí vypnutí (obvykle do 30 sekund). Samotný výpadek stránky nestačí.')
-  } catch (error) {
-    if (error.httpStatus && error.httpStatus !== 504) {
-      powerState = 'ready'
-      message('shutdown-feedback', error.message, true)
-    } else {
-      powerState = 'unknown'
-      message('shutdown-feedback', 'Vypnutí se nepodařilo potvrdit. Ověřte stav Pi před odpojením napájení.', true)
-    }
-  } finally {
-    render()
-    if (powerState === 'ready') void poll()
-  }
-}
-
 function musicAction(command, value) {
   return action('music', async () => {
     local.music = await request('/api/music', { command, value })
@@ -146,12 +136,63 @@ function musicAction(command, value) {
   })
 }
 
-function saveEve(time) {
+function saveEve(delayMinutes) {
   return action('eve', async () => {
-    cacheLocal(await request('/api/eve', { time }))
+    cacheLocal(await request('/api/eve', { delayMinutes }))
     dirty = false
-    startTime.value = local.eve?.status === 'pending' ? local.eve.time : ''
+
+    fillDelay(
+      local.eve?.status === 'pending' ? local.eve.delayMinutes : undefined,
+    )
   })
+}
+
+async function shutDownPi() {
+  if (running || !connected || powerState !== 'ready') return
+
+  if (
+    !window.confirm(
+      'Vypnout Raspberry Pi? Hudba se zastaví, ale světla a plán v zásuvce Shelly se nezmění.',
+    )
+  )
+    return
+
+  powerState = 'sending'
+  revision++
+
+  message(
+    'shutdown-feedback',
+    'Odesílám požadavek. Zatím neodpojujte napájení.',
+  )
+
+  render()
+
+  try {
+    const reply = await request('/api/shutdown', { confirm: true })
+    if (reply.accepted !== true) throw new Error('Shutdown not acknowledged')
+    powerState = 'accepted'
+
+    message(
+      'shutdown-feedback',
+      'Požadavek přijat. Počkejte, až Pi dokončí vypnutí (obvykle do 30 sekund). Samotný výpadek stránky nestačí.',
+    )
+  } catch (error) {
+    if (error.httpStatus && error.httpStatus !== 504) {
+      powerState = 'ready'
+      message('shutdown-feedback', error.message, true)
+    } else {
+      powerState = 'unknown'
+
+      message(
+        'shutdown-feedback',
+        'Vypnutí se nepodařilo potvrdit. Ověřte stav Pi před odpojením napájení.',
+        true,
+      )
+    }
+  } finally {
+    render()
+    if (powerState === 'ready') void poll()
+  }
 }
 
 async function action(section, operation, refreshDevice = false) {
@@ -215,12 +256,13 @@ async function pollDevice() {
 
 function render() {
   if (powerState === 'accepted') badge('connection', 'Pi se vypíná')
-  else badge(
-    'connection',
-    connected ? 'Pi online' : local ? 'Bez spojení' : 'Připojuji…',
-    connected,
-    !connected && !!local,
-  )
+  else
+    badge(
+      'connection',
+      connected ? 'Pi online' : local ? 'Bez spojení' : 'Připojuji…',
+      connected,
+      !connected && !!local,
+    )
 
   const disabled = !connected || running || powerState !== 'ready'
   shutdownButton.disabled = disabled
@@ -229,8 +271,14 @@ function render() {
   el('clear-eve').disabled = local?.eve?.status !== 'pending'
 
   if (local) {
-    if (!dirty && document.activeElement !== startTime) {
-      startTime.value = local.eve?.status === 'pending' ? local.eve.time : ''
+    if (
+      !dirty &&
+      document.activeElement !== hoursInput &&
+      document.activeElement !== minutesInput
+    ) {
+      fillDelay(
+        local.eve?.status === 'pending' ? local.eve.delayMinutes : undefined,
+      )
     }
 
     const music = local.music
@@ -329,7 +377,6 @@ function cacheDevice(data) {
 
 function cacheLocal(data) {
   local = data
-  serverBase = data.now
   uiBase = performance.now()
 }
 
@@ -349,9 +396,21 @@ function counters() {
   const text = !item
     ? 'Bez plánu'
     : item.status === 'pending'
-      ? `Za ${remaining(item.at)}`
+      ? `Za ${remaining(item.remainingMs ?? Math.max(0, item.at - local.now))}`
       : labels[item.status]
   message('start-countdown', text, ['missed', 'failed'].includes(item?.status))
+
+  const estimate =
+    item?.status === 'pending'
+      ? local.now + (item.remainingMs ?? Math.max(0, item.at - local.now))
+      : NaN
+  el('start-estimate').hidden = !Number.isFinite(estimate)
+
+  if (Number.isFinite(estimate))
+    message(
+      'start-estimate',
+      `Přibližný start: ${localStartFormat.format(estimate)}`,
+    )
 
   const days = Math.max(
     1,
@@ -365,8 +424,14 @@ function counters() {
 
   message(
     'eve-note',
-    `Dnes podle hodin Pi (${local.clock.localTime}). Nejdřív hudba, o 2 sekundy později světla.`,
+    'Odpočet běží od uložení. Nejdřív hudba, o 2 sekundy později světla.',
   )
+}
+
+function fillDelay(totalMinutes) {
+  hoursInput.value =
+    totalMinutes == null ? '' : String(Math.floor(totalMinutes / 60))
+  minutesInput.value = totalMinutes == null ? '' : String(totalMinutes % 60)
 }
 
 function message(id, text = '', error = false) {
@@ -375,10 +440,10 @@ function message(id, text = '', error = false) {
   node.dataset.error = error
 }
 
-function remaining(at) {
+function remaining(ms) {
   const secs = Math.max(
     0,
-    Math.ceil((at - serverBase - (performance.now() - uiBase)) / 1000),
+    Math.ceil((ms - (performance.now() - uiBase)) / 1000),
   )
 
   const hours = Math.floor(secs / 3600)
@@ -401,10 +466,21 @@ async function request(url, data) {
         body: JSON.stringify(data),
       })
 
-    if (url === '/api/shutdown') Object.assign(options, { mode: 'same-origin', redirect: 'error', referrerPolicy: 'same-origin' })
+    if (url === '/api/shutdown')
+      Object.assign(options, {
+        mode: 'same-origin',
+        redirect: 'error',
+        referrerPolicy: 'same-origin',
+      })
+
     const res = await fetch(url, options)
     const body = await res.json()
-    if (!res.ok) throw Object.assign(new Error(body.error || 'Příkaz nebyl potvrzen.'), { httpStatus: res.status })
+
+    if (!res.ok)
+      throw Object.assign(new Error(body.error || 'Příkaz nebyl potvrzen.'), {
+        httpStatus: res.status,
+      })
+
     return body
   } catch (error) {
     if (error.name === 'AbortError')

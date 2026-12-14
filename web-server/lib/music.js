@@ -11,6 +11,11 @@ const { serial, chooseTrack } = require('./control')
 const exts = /\.(m4a|mp3|flac|ogg|opus|wav|aac)$/i
 const sort = new Intl.Collator('cs', { numeric: true, sensitivity: 'base' })
 
+const launchTimeoutMs = 3500
+const confirmationTimeoutMs = 3500
+const retryDelayMs = 1000
+const diagnosticLimit = 2048
+
 module.exports = { createMusic }
 
 async function createMusic({
@@ -20,6 +25,21 @@ async function createMusic({
   persistVolume,
 }) {
   const lock = serial()
+  const diagnostics = new WeakMap()
+  const retiring = new WeakSet()
+
+  function logFailure(stage, reason, player) {
+    const details = diagnostics.get(player)
+
+    const describe = (text) =>
+      String(text ?? '')
+        .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+        .trim()
+
+    console.warn(
+      `[mpv] ${stage}: ${describe(reason)}; exit=${player?.exitCode ?? '-'}; signal=${player?.signalCode ?? '-'}; output=${describe(details?.tail) || '(none)'}`,
+    )
+  }
 
   let list = [],
     index = -1,
@@ -67,8 +87,8 @@ async function createMusic({
 
   async function stop() {
     const running = child
-    child = undefined
     playingState = 'idle'
+    if (running) retiring.add(running)
 
     if (
       running &&
@@ -85,16 +105,30 @@ async function createMusic({
 
       running.kill('SIGTERM')
 
-      if (!(await Promise.race([exited.then(() => true), delay(700, false)]))) {
-        running.kill('SIGKILL')
+      try {
+        if (
+          !(await Promise.race([exited.then(() => true), delay(700, false)]))
+        ) {
+          running.kill('SIGKILL')
 
-        if (!(await Promise.race([exited.then(() => true), delay(700, false)])))
-          throw new Error('Starý přehrávač se nepodařilo zastavit.')
+          if (
+            !(await Promise.race([exited.then(() => true), delay(700, false)]))
+          ) {
+            logFailure(
+              'cleanup',
+              'mpv did not exit after SIGTERM and SIGKILL',
+              running,
+            )
+
+            throw new Error('Starý přehrávač se nepodařilo zastavit.')
+          }
+        }
+      } finally {
+        running.removeListener('close', done)
       }
-
-      running.removeListener('close', done)
     }
 
+    child = undefined
     if (socketPath) await fs.rm(socketPath, { force: true })
   }
 
@@ -112,7 +146,8 @@ async function createMusic({
     const args = [
       '--no-config',
       '--no-video',
-      '--no-terminal',
+      '--no-input-terminal',
+      '--msg-level=all=warn',
       '--volume-max=100',
       '--gapless-audio=no',
       `--input-ipc-server=${socketPath}`,
@@ -124,7 +159,7 @@ async function createMusic({
     args.push('--', path.join(audioDir, list[index]))
 
     const proc = spawn('mpv', args, {
-      stdio: 'ignore',
+      stdio: ['ignore', 'pipe', 'pipe'],
       env: Object.fromEntries(
         Object.entries(process.env).filter(
           ([key]) =>
@@ -134,51 +169,91 @@ async function createMusic({
     })
 
     child = proc
-    let spawnFailed = false
+    let spawnError
+    const details = { tail: '' }
+    diagnostics.set(proc, details)
 
-    proc.once('error', () => {
-      spawnFailed = true
+    for (const stream of [proc.stdout, proc.stderr]) {
+      stream.setEncoding('utf8')
+
+      stream.on('data', (text) => {
+        details.tail = (details.tail + text).slice(-diagnosticLimit)
+      })
+    }
+
+    proc.once('error', (error) => {
+      spawnError = error
     })
 
     proc.once('close', (code) => {
       lock(async () => {
-        if (child !== proc) return
+        if (child !== proc || retiring.has(proc)) return
 
         child = undefined
         playingState = 'idle'
 
         if (code === 0 && index + 1 < list.length) await launch(index + 1)
-        else if (code !== 0)
-          problem = spawnFailed
+        else if (code !== 0) {
+          logFailure(
+            'player exit',
+            spawnError?.message ?? 'mpv exited after socket startup',
+            proc,
+          )
+
+          problem = spawnError
             ? 'Přehrávač mpv nelze spustit.'
             : 'mpv nemohl přehrát skladbu. Zkontrolujte zvukový výstup.'
+        }
       }).catch((error) => {
         problem = error.message
       })
     })
 
-    for (let attempt = 0; attempt < 35; attempt++) {
-      if (spawnFailed || proc.exitCode !== null || proc.signalCode !== null)
-        break
+    const deadline = performance.now() + launchTimeoutMs
+    let ipcError
 
+    while (
+      !closed &&
+      !spawnError &&
+      proc.exitCode === null &&
+      proc.signalCode === null &&
+      performance.now() < deadline
+    ) {
       try {
         await ipc(socketPath, ['get_property', 'idle-active'])
         playingState = paused ? 'paused' : 'playing'
         return
-      } catch {
+      } catch (error) {
+        ipcError = error
         await delay(75)
       }
     }
 
+    const exited = proc.exitCode !== null || proc.signalCode !== null
+
+    logFailure(
+      spawnError ? 'spawn' : exited ? 'early exit' : 'IPC startup',
+      spawnError?.message ??
+        (exited
+          ? 'mpv exited before IPC was ready'
+          : closed
+            ? 'service stopping'
+            : `readiness deadline; last IPC error: ${ipcError?.message ?? '-'}`),
+      proc,
+    )
+
     await stop()
 
-    problem = spawnFailed
-      ? 'Přehrávač mpv nelze spustit. Nainstalujte mpv na Pi.'
-      : 'mpv se nepodařilo spustit. Zkontrolujte zvukový výstup.'
+    problem =
+      spawnError?.code === 'ENOENT'
+        ? 'Přehrávač mpv nelze spustit. Nainstalujte mpv na Pi.'
+        : 'mpv se nepodařilo spustit. Zkontrolujte zvukový výstup.'
     throw new Error(problem)
   }
 
   async function action(command, value) {
+    if (closed) throw new Error('Přehrávač se vypíná.')
+
     if (command === 'volume') {
       if (!Number.isInteger(value) || value < 0 || value > 100)
         throw new Error('Hlasitost musí být číslo od 0 do 100.')
@@ -199,7 +274,13 @@ async function createMusic({
 
     if (command === 'play' && child) {
       if (playingState === 'paused') {
-        await ipc(socketPath, ['set_property', 'pause', false])
+        try {
+          await ipc(socketPath, ['set_property', 'pause', false])
+        } catch (error) {
+          logFailure('resume', error.message, child)
+          throw error
+        }
+
         playingState = 'playing'
       }
 
@@ -208,7 +289,11 @@ async function createMusic({
 
     const wasPaused = playingState === 'paused'
     if (!child) await scan()
-    if (!list.length) throw new Error(problem)
+
+    if (!list.length) {
+      if (command === 'play') logFailure('playlist', problem)
+      throw new Error(problem)
+    }
 
     if (command === 'play') await launch(Math.max(0, index))
     else if (command === 'first' && !child) index = 0
@@ -218,22 +303,27 @@ async function createMusic({
 
   // The IPC socket can answer before playback begins. For the timed sequence,
   // confirm that mpv's playback position actually advances before arming lights.
-  async function startForSequence() {
+  async function playAndConfirm() {
     await action('play')
     const player = child
-    const deadline = Date.now() + 3500
+    const deadline = performance.now() + confirmationTimeoutMs
     let previous
+    let ipcError
 
     while (
       player &&
       player.exitCode === null &&
       player.signalCode === null &&
-      Date.now() < deadline
+      !closed &&
+      performance.now() < deadline
     ) {
       const position = await ipc(socketPath, [
         'get_property',
         'time-pos',
-      ]).catch(() => undefined)
+      ]).catch((error) => {
+        ipcError = error
+        return undefined
+      })
 
       if (Number.isFinite(position)) {
         if (Number.isFinite(previous) && position > previous) return
@@ -244,7 +334,46 @@ async function createMusic({
       await delay(60)
     }
 
+    const reason = closed
+      ? 'service stopping'
+      : player?.exitCode != null || player?.signalCode != null
+        ? 'mpv exited before playback was confirmed'
+        : `no advancing playback position; last IPC error: ${ipcError?.message ?? '-'}`
+    logFailure('playback confirmation', reason, player)
     throw new Error('mpv nepotvrdil přehrávání.')
+  }
+
+  async function startForSequence() {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        await playAndConfirm()
+        if (attempt === 2) console.info('[mpv] scheduled play: retry succeeded')
+        return
+      } catch (error) {
+        console.warn(
+          `[mpv] scheduled play: attempt ${attempt}/2 failed: ${error.message}`,
+        )
+
+        try {
+          await stop()
+        } catch (cleanupError) {
+          console.warn(
+            `[mpv] scheduled play: aborted; cleanup failed: ${cleanupError.message}`,
+          )
+
+          problem = cleanupError.message
+          throw cleanupError
+        }
+
+        if (closed || attempt === 2) {
+          problem = error.message
+          throw error
+        }
+
+        console.info(`[mpv] scheduled play: retrying in ${retryDelayMs} ms`)
+        await delay(retryDelayMs)
+      }
+    }
   }
 
   await scan()
@@ -253,12 +382,14 @@ async function createMusic({
     status,
     action: (command, value) => lock(() => action(command, value)),
     startForSequence: () => lock(startForSequence),
-    close: () =>
-      lock(async () => {
-        closed = true
+    close: () => {
+      closed = true
+
+      return lock(async () => {
         await stop()
         if (tempDir) await fs.rm(tempDir, { recursive: true, force: true })
-      }),
+      })
+    },
   }
 }
 

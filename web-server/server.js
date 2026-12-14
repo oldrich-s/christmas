@@ -50,6 +50,7 @@ module.exports = { main, createEve }
 async function main(config = runtimeOptions()) {
   let poweroffRequested = false
   let poweroffInFlight
+
   const published = Object.fromEntries(
     Object.entries(assets).map(([url, [name, type]]) => [
       url,
@@ -103,8 +104,14 @@ async function main(config = runtimeOptions()) {
   function snapshot() {
     const now = Date.now()
     const entry = store.current().start
-    const eve = entry && now - entry.at < 36 * 3600_000 ? entry : null
-    return { now, clock: clock(now), eve, music: music.status() }
+
+    const timerState =
+      entry?.status === 'pending'
+        ? { ...entry, remainingMs: eve.remainingMs(now) }
+        : entry && now - entry.at < 36 * 3600_000
+          ? entry
+          : null
+    return { now, clock: clock(now), eve: timerState, music: music.status() }
   }
 
   async function readDevice() {
@@ -164,32 +171,59 @@ async function main(config = runtimeOptions()) {
 
         if (
           req.method !== 'POST' ||
-          !['/api/eve', '/api/lights', '/api/music', '/api/schedule', '/api/shutdown'].includes(url)
+          ![
+            '/api/eve',
+            '/api/lights',
+            '/api/music',
+            '/api/schedule',
+            '/api/shutdown',
+          ].includes(url)
         ) {
           return respond(res, 404, { error: 'Nenalezeno.' })
         }
 
-        if (!mutationIsLocal(req) || (url === '/api/shutdown' && !req.headers.origin))
+        if (
+          !mutationIsLocal(req) ||
+          (url === '/api/shutdown' && !req.headers.origin)
+        )
           throw httpError('Požadavek není ze stejné stránky.', 403)
         const input = await readBody(req)
 
         if (url === '/api/shutdown') {
           if (input.confirm !== true || Object.keys(input).length !== 1)
             throw httpError('Vypnutí je nutné potvrdit.', 400)
+
           if (!poweroffRequested) {
-            poweroffInFlight ??= requestPoweroff().then(() => {
-              poweroffRequested = true
-            }).catch(error => {
-              console.error('Pi poweroff:', error.message)
-              if (error.killed) throw httpError('Pi nepotvrdilo výsledek vypnutí. Ověřte jeho stav před odpojením.', 504)
-              throw httpError('Vypnutí bylo odmítnuto. Zkontrolujte oprávnění služby.', 503)
-            }).finally(() => { poweroffInFlight = undefined })
+            poweroffInFlight ??= requestPoweroff()
+              .then(() => {
+                poweroffRequested = true
+              })
+              .catch((error) => {
+                console.error('Pi poweroff:', error.message)
+
+                if (error.killed)
+                  throw httpError(
+                    'Pi nepotvrdilo výsledek vypnutí. Ověřte jeho stav před odpojením.',
+                    504,
+                  )
+
+                throw httpError(
+                  'Vypnutí bylo odmítnuto. Zkontrolujte oprávnění služby.',
+                  503,
+                )
+              })
+              .finally(() => {
+                poweroffInFlight = undefined
+              })
+
             await poweroffInFlight
           }
+
           return respond(res, 202, { accepted: true })
         }
 
-        if (poweroffRequested || poweroffInFlight) throw httpError('Raspberry Pi se vypíná.', 503)
+        if (poweroffRequested || poweroffInFlight)
+          throw httpError('Raspberry Pi se vypíná.', 503)
 
         if (url === '/api/lights') {
           if (typeof input.on !== 'boolean')
@@ -220,7 +254,7 @@ async function main(config = runtimeOptions()) {
           )
         }
 
-        await eve.set(input.time)
+        await eve.set(input.delayMinutes)
         return respond(res, 200, snapshot())
       } catch (error) {
         if (!res.destroyed)
@@ -267,16 +301,6 @@ async function main(config = runtimeOptions()) {
       await new Promise((resolve) => server.close(resolve))
     },
   }
-}
-
-function requestPoweroff() {
-  const systemctl = '/usr/bin/systemctl'
-  const args = ['--no-block', 'poweroff']
-  const direct = process.getuid?.() === 0
-  return new Promise((resolve, reject) => {
-    execFile(direct ? systemctl : '/usr/bin/sudo', direct ? args : ['-n', systemctl, ...args],
-      { timeout: 5000 }, error => error ? reject(error) : resolve())
-  })
 }
 
 async function readBody(req) {
@@ -339,8 +363,22 @@ function setupStore(folder) {
   }
 }
 
-function createEve(store, trigger, now = Date.now, wait = delay) {
+function createEve(
+  store,
+  trigger,
+  now = Date.now,
+  wait = delay,
+  elapsed = () => performance.now(),
+) {
   const lock = serial()
+  let active
+
+  // While the process runs, wall clock steps must not shorten or extend a saved delay.
+  // After a restart the persisted absolute deadline is the reference, as before.
+  const timeFor = (start, wall) =>
+    active && active.entry === start
+      ? start.at + (elapsed() - active.deadline)
+      : wall
   const entry = store.current().start
 
   if (entry?.status === 'starting' || entry?.status === 'lighting') {
@@ -356,7 +394,7 @@ function createEve(store, trigger, now = Date.now, wait = delay) {
   const tick = () =>
     lock(async () => {
       const start = store.current().start
-      const decision = dueStatus(start, now())
+      const decision = dueStatus(start, timeFor(start, now()))
       if (!decision) return
 
       if (decision === 'missed') {
@@ -399,12 +437,25 @@ function createEve(store, trigger, now = Date.now, wait = delay) {
 
   return {
     tick,
-    set: (time) =>
+    remainingMs: (wall = now()) => {
+      const start = store.current().start
+
+      return start?.status === 'pending'
+        ? Math.max(0, start.at - timeFor(start, wall))
+        : 0
+    },
+    set: (minutes) =>
       lock(() => {
-        const parsed = parseStart(time, now())
+        const savedAt = now()
+        const savedElapsed = elapsed()
+        const parsed = parseStart(minutes, savedAt)
 
         if (parsed !== null || store.current().start?.status === 'pending') {
           store.change({ start: parsed })
+
+          active = parsed
+            ? { entry: parsed, deadline: savedElapsed + (parsed.at - savedAt) }
+            : undefined
         }
       }),
   }
@@ -468,6 +519,27 @@ function mutationIsLocal(req) {
     origin === `http://${req.headers.host}` ||
     origin === `https://${req.headers.host}`
   )
+}
+
+function requestPoweroff() {
+  // logind authorizes the caller via polkit; the service itself never elevates.
+  const args = [
+    '--system',
+    '--allow-interactive-authorization=no',
+    'call',
+    'org.freedesktop.login1',
+    '/org/freedesktop/login1',
+    'org.freedesktop.login1.Manager',
+    'PowerOff',
+    'b',
+    'false',
+  ]
+
+  return new Promise((resolve, reject) => {
+    execFile('/usr/bin/busctl', args, { timeout: 5000 }, (error) =>
+      error ? reject(error) : resolve(),
+    )
+  })
 }
 
 function respond(res, status, body) {
